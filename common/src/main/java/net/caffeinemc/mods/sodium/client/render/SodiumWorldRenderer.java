@@ -296,11 +296,60 @@ public class SodiumWorldRenderer {
     }
 
     public void renderLayer(ChunkRenderMatrices matrices, TerrainRenderPass pass, double x, double y, double z, FogParameters fogParameters, GpuSampler terrainSampler) {
+        this.renderLayer(matrices, pass, x, y, z, fogParameters, terrainSampler, this.renderSectionManager.getRenderLists());
+    }
+
+    /**
+     * Same as {@link #renderLayer(ChunkRenderMatrices, TerrainRenderPass, double, double, double,
+     * FogParameters, GpuSampler)}, but draws a caller-supplied render list instead of always
+     * reading this renderer's own current one for the primary camera. Lets a caller draw a
+     * different, independently-computed set of visible sections -- e.g. from
+     * {@link #computeViewportRenderLists(Viewport, float)} for a second camera -- through the
+     * same draw path, without that caller needing to touch or replace this renderer's own
+     * primary-camera render list.
+     *
+     * <p><b>Computing an independent render list is safe on its own; drawing it through this
+     * method is not automatically safe.</b> {@code DefaultChunkRenderer.render} reads and fills
+     * a {@code MultiDrawBatch} cached per {@code (region, TerrainRenderPass)} on the region
+     * itself ({@code RenderRegion.getCachedBatch}) and reuses it across draw calls while
+     * {@code batch.isFilled} stays true -- the cache key has no notion of which camera's render
+     * list filled it. If a region is drawn with a different render list than the one that last
+     * filled its cached batch for a given pass (e.g. this method with a second camera's list,
+     * interleaved with the primary camera's own draws of the same region+pass), whichever draws
+     * second will see {@code isFilled == true} and silently render the other camera's sections
+     * instead of its own -- this can make the *primary* camera's own terrain rendering wrong,
+     * not just the second camera's. A caller drawing a second camera's render list through this
+     * method must bracket every draw with {@code region.clearCachedBatchFor(pass)} (already
+     * public) for every region in that render list, both immediately before and immediately
+     * after, for every pass it draws -- before, so it does not itself reuse a batch some other
+     * camera's draw already filled for that region+pass this frame; after, so the next draw of
+     * that region+pass (by any camera) does not reuse what this call just filled. This forces a
+     * fresh {@code fillCommandBuffer} for both cameras on any region they share, which is a real
+     * cost, but it is the only way to stay correct without changing the cache's key.
+     */
+    public void renderLayer(ChunkRenderMatrices matrices, TerrainRenderPass pass, double x, double y, double z, FogParameters fogParameters, GpuSampler terrainSampler, SortedRenderLists renderLists) {
         this.uniformBufferManager.update(matrices, fogParameters);
 
-        this.renderSectionManager.getChunkRenderer().render(matrices, this.renderSectionManager.getRenderLists(), pass,
+        this.renderSectionManager.getChunkRenderer().render(matrices, renderLists, pass,
                 new CameraTransform(x, y, z), fogParameters, this.useTranslucencySorting,
                 terrainSampler, this.uniformBufferManager.getUniformBuffer(), this.uniformBufferManager.getSectionTimeInfo());
+    }
+
+    /**
+     * Computes a render list for an arbitrary viewport, independent of and without disturbing
+     * this renderer's own cached/async visibility state for the primary camera. Intended for a
+     * second, independent camera (e.g. a shadow/light view) that needs its own visible-section
+     * list -- pass the result to {@link #renderLayer(ChunkRenderMatrices, TerrainRenderPass,
+     * double, double, double, FogParameters, GpuSampler, SortedRenderLists)} to draw it.
+     *
+     * <p>This is a full synchronous traversal every call, not cached across frames the way the
+     * primary camera's render list is -- it is not free, and callers should not call this every
+     * frame for something latency-sensitive without accounting for that cost. See
+     * {@link RenderSectionManager#computeViewportRenderLists(Viewport, float)} for the rest of
+     * what this deliberately does and does not touch.
+     */
+    public SortedRenderLists computeViewportRenderLists(Viewport viewport, float searchDistance) {
+        return this.renderSectionManager.computeViewportRenderLists(viewport, searchDistance);
     }
 
     public void reload() {
