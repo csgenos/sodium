@@ -296,11 +296,41 @@ public class SodiumWorldRenderer {
     }
 
     public void renderLayer(ChunkRenderMatrices matrices, TerrainRenderPass pass, double x, double y, double z, FogParameters fogParameters, GpuSampler terrainSampler) {
+        this.renderLayer(matrices, pass, x, y, z, fogParameters, terrainSampler, this.renderSectionManager.getRenderLists());
+    }
+
+    /**
+     * Same as {@link #renderLayer(ChunkRenderMatrices, TerrainRenderPass, double, double, double,
+     * FogParameters, GpuSampler)}, but draws a caller-supplied render list instead of always
+     * reading this renderer's own current one for the primary camera. Lets a caller draw a
+     * different, independently-computed set of visible sections -- e.g. from
+     * {@link #computeViewportRenderLists(Viewport, float)} for a second camera -- through the
+     * same draw path, without that caller needing to touch or replace this renderer's own
+     * primary-camera render list.
+     */
+    public void renderLayer(ChunkRenderMatrices matrices, TerrainRenderPass pass, double x, double y, double z, FogParameters fogParameters, GpuSampler terrainSampler, SortedRenderLists renderLists) {
         this.uniformBufferManager.update(matrices, fogParameters);
 
-        this.renderSectionManager.getChunkRenderer().render(matrices, this.renderSectionManager.getRenderLists(), pass,
+        this.renderSectionManager.getChunkRenderer().render(matrices, renderLists, pass,
                 new CameraTransform(x, y, z), fogParameters, this.useTranslucencySorting,
                 terrainSampler, this.uniformBufferManager.getUniformBuffer(), this.uniformBufferManager.getSectionTimeInfo());
+    }
+
+    /**
+     * Computes a render list for an arbitrary viewport, independent of and without disturbing
+     * this renderer's own cached/async visibility state for the primary camera. Intended for a
+     * second, independent camera (e.g. a shadow/light view) that needs its own visible-section
+     * list -- pass the result to {@link #renderLayer(ChunkRenderMatrices, TerrainRenderPass,
+     * double, double, double, FogParameters, GpuSampler, SortedRenderLists)} to draw it.
+     *
+     * <p>This is a full synchronous traversal every call, not cached across frames the way the
+     * primary camera's render list is -- it is not free, and callers should not call this every
+     * frame for something latency-sensitive without accounting for that cost. See
+     * {@link RenderSectionManager#computeViewportRenderLists(Viewport, float)} for the rest of
+     * what this deliberately does and does not touch.
+     */
+    public SortedRenderLists computeViewportRenderLists(Viewport viewport, float searchDistance) {
+        return this.renderSectionManager.computeViewportRenderLists(viewport, searchDistance);
     }
 
     public void reload() {
