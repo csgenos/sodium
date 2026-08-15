@@ -329,23 +329,32 @@ public class RenderSectionManager {
      * Synchronous, side-effect-free visibility traversal for a caller-supplied viewport,
      * independent of the primary camera's own cached/async culling state.
      *
-     * <p>Modelled directly on {@link #renderOutOfGraph}, but returns the result to the caller
-     * instead of writing {@code this.renderLists}/{@code this.taskLists}/{@code this.renderTree}
-     * -- those fields, along with {@code pendingTask}, {@code cameraChanged},
-     * {@code cameraStableSince} and {@code cullResults}, belong to the primary camera's
-     * per-frame update in {@link #finalizeRenderLists} and must not be disturbed by a second,
-     * independent camera (e.g. a shadow/light view) computing its own visibility this same
-     * frame. This method schedules no chunk builds/uploads and ticks no visible-render state;
-     * it only traverses the already-maintained {@link #renderableSectionTree} for the requested
-     * viewport and returns a fresh render list for it.
+     * <p>Returns the result to the caller instead of writing {@code this.renderLists}/
+     * {@code this.taskLists}/{@code this.renderTree} -- those fields, along with
+     * {@code pendingTask}, {@code cameraChanged}, {@code cameraStableSince} and
+     * {@code cullResults}, belong to the primary camera's per-frame update in
+     * {@link #finalizeRenderLists} and must not be disturbed by a second, independent camera
+     * (e.g. a shadow/light view) computing its own visibility this same frame. Uses {@link
+     * IndependentViewportCollector} rather than {@link #renderOutOfGraph}'s
+     * {@code FallbackVisibleChunkCollector} for exactly this reason: that collector writes into
+     * each region's own shared {@code ChunkRenderList} (see {@code VisibleChunkCollector.visit}),
+     * which is correct when every caller in a frame describes the same camera and not otherwise
+     * -- see {@link IndependentViewportCollector}'s own documentation for the failure modes that
+     * sharing produces. This method schedules no chunk builds/uploads and ticks no
+     * visible-render state; it only traverses the already-maintained
+     * {@link #renderableSectionTree} for the requested viewport and returns a fresh render list
+     * for it.
      *
      * <p>This is a full synchronous traversal on every call -- unlike the primary camera's
      * render lists, the result here is not cached across frames. Call it only as often as the
      * caller actually needs a fresh visibility result for its own viewport, not every frame
      * without considering the cost.
+     *
+     * <p><b>The render list this returns is safe to compute independently, but drawing it is
+     * not automatically safe</b> -- see {@code SodiumWorldRenderer.renderLayer(..., SortedRenderLists)}.
      */
     public SortedRenderLists computeViewportRenderLists(Viewport viewport, float searchDistance) {
-        var visitor = new FallbackVisibleChunkCollector(viewport, searchDistance, this.frame, this.renderSections, this.regions, this.level);
+        var visitor = new IndependentViewportCollector(this.regions);
 
         this.renderableSectionTree.prepareForTraversal();
         this.renderableSectionTree.traverse(visitor, viewport, searchDistance);
